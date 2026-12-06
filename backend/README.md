@@ -107,6 +107,10 @@ Command membaca environment/host/database aktual MySQL 8.4, menampilkan target d
 
 Migration MySQL DDL tidak atomik penuh. Jika gagal, inspeksi status/constraint/tabel sebelum mencoba pemulihan; jangan memakai fresh/wipe atau rollback buta. down menolak bila provisioning/bootstrap/assignment Super Admin sudah ada. Backup dan rencana penerapan diperlukan sebelum menyentuh database aplikasi.
 
+### Menghapus gambar landing yang terikat riwayat publikasi
+
+Pada **Kelola Landing Page**, lepaskan seluruh pemakaian gambar dari hero, galeri dan gambar berbagi SEO, lalu **Simpan Draft**. Jika gambar masih ditolak dengan MEDIA_IN_USE, periksa **Riwayat publikasi**. Hapus revisi lama yang tidak diperlukan melalui konfirmasi **Ya, Hapus Revisi**, lalu hapus gambar dari pustaka. Revisi yang dihapus tidak dapat dipulihkan melalui aplikasi. Publikasi aktif tidak dapat dihapus; jika masih memakai gambar, siapkan dan terbitkan konten pengganti terlebih dahulu melalui alur publish biasa. Penghapusan revisi tidak mengubah draft, tidak otomatis menghapus gambar dan tetap dicatat dalam audit. Referensi revisi lain tetap melindungi file; tidak ada cleanup massal. Fitur ini tidak memerlukan migration atau konfigurasi baru.
+
 ### Perubahan password administratif
 
 Member/Admin/Super Admin yang akunnya enabled dan emailnya terverifikasi dapat mengubah password sendiri melalui **Profil → Keamanan Akun → Ubah Password**, dengan password akun saat ini. Pada Member, kontrol berada di Profil Anggota. Setelah berhasil, login ulang menggunakan password baru; membership, nomor member dan QR tetap. Super Admin dapat mengubah password Admin aktif melalui **Daftar Akun Admin → Ubah Password**, tanpa email konfirmasi, memakai password Super Admin sebagai konfirmasi. Sesi Admin sasaran dicabut; sesi Super tetap aktif. Tidak mengaktifkan undangan pending, memverifikasi email, membuka blokir atau memberikan Member hak mengganti password akun lain. Password minimal 12 karakter dan konfirmasi sama; jangan menyimpan credential pada catatan/log. Tidak membutuhkan migration/konfigurasi baru.

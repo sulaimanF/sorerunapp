@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { selectEditorSection } from "../support/landing-editor";
+import { tabForField } from "../../src/features/content/components/landing-editor-tabs";
 
 const API = "http://localhost:18100";
 const mediaId = "18e62276-14a2-4b26-bd09-724db36c926b";
@@ -92,6 +94,51 @@ for (const role of ["member", "staff"]) {
   });
 }
 
+for (const target of ["hero", "seo"] as const) {
+  test(`${target} image can be cleared, saved and selected again without null errors`, async ({ page, request }) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const state = (await (await request.get(`${API}/__fixture/state`)).json()).data;
+    const previous = { media_id: mediaId, alt: "Gambar sebelumnya", caption: "Caption sebelumnya" };
+    state.content.hero.image = { ...previous };
+    state.content.seo.image = { ...previous };
+    const content = structuredClone(state.content);
+    const media = [{ id: mediaId, mime: "image/webp", width: 640, height: 360, url: `${API}/api/v1/admin/landing-page/media/${mediaId}` }];
+    await request.post(`${API}/__fixture/state`, { data: { content, media, publication: { version: 0, content, published_at: "2026-11-14T12:00:00Z", media } } });
+    await signIn(page);
+    await page.goto("/admin/landing-page");
+    await selectEditorSection(page, target);
+    const group = page.getByRole("group", { name: target === "hero" ? "Gambar hero" : "Gambar berbagi", exact: true });
+    const selection = group.getByRole("combobox");
+    await expect(selection).toHaveValue(mediaId);
+    await selection.selectOption("");
+    await expect(group.getByLabel("Alt text", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Publikasikan", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Preview Draft Tersimpan", exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.getByRole("button", { name: "Simpan Draft", exact: true }).click();
+    await expect(page.getByText("Draft versi 1 berhasil disimpan.", { exact: true })).toBeVisible();
+    let saved = (await (await request.get(`${API}/__fixture/state`)).json()).data;
+    expect(saved.content[target].image).toBeNull();
+    expect(saved.content[target === "hero" ? "seo" : "hero"].image).toEqual(previous);
+    expect(saved.publication.content[target].image).toEqual(previous);
+    await page.reload();
+    await selectEditorSection(page, target);
+    await expect(selection).toHaveValue("");
+    await selection.selectOption(mediaId);
+    await group.getByLabel("Alt text", { exact: true }).fill("Gambar pengganti");
+    await page.getByRole("button", { name: "Simpan Draft", exact: true }).click();
+    await expect(page.getByText("Draft versi 2 berhasil disimpan.", { exact: true })).toBeVisible();
+    await selection.selectOption("");
+    await page.getByRole("button", { name: "Simpan Draft", exact: true }).click();
+    await expect(page.getByText("Draft versi 3 berhasil disimpan.", { exact: true })).toBeVisible();
+    saved = (await (await request.get(`${API}/__fixture/state`)).json()).data;
+    expect(saved.content[target].image).toBeNull();
+    expect(saved.publication.content).toEqual(content);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("image caption validation is associated with its input and blocks saving", async ({ page, request }) => {
   const state = (await (await request.get(`${API}/__fixture/state`)).json()).data;
   state.content.hero.image = { media_id: mediaId, alt: "Gambar sintetis", caption: "" };
@@ -120,20 +167,28 @@ test("editor manages editorial fields, section ordering and visibility through p
     "contact-title": "Kontak editorial", "contact-description": "Kontak sintetis untuk pengujian.", "contact-email": "kontak@example.test", "contact-phone": "+6281234567890",
     "footer-text": "Footer editorial sintetis", "seo-title": "SEO editorial", "seo-description": "Deskripsi SEO editorial.",
   };
-  for (const [name, value] of Object.entries(fields)) await page.locator(`#content-${name}`).fill(value);
+  for (const [name, value] of Object.entries(fields)) {
+    await selectEditorSection(page, tabForField(name.replaceAll("-", ".")));
+    await page.locator(`#content-${name}`).fill(value);
+  }
+  await selectEditorSection(page, "activities");
   await page.getByRole("heading", { name: "Kegiatan dan manfaat", exact: true }).locator("..").getByRole("button", { name: "Tambah item", exact: true }).click();
   await page.locator("#content-activities-items-0-title").fill("Manfaat sintetis");
   await page.locator("#content-activities-items-0-description").fill("Penjelasan manfaat sintetis.");
+  await selectEditorSection(page, "contact");
   await page.getByRole("button", { name: "Tambah media sosial", exact: true }).click();
   await page.locator("#content-contact-socials-0-label").fill("Komunitas uji");
   await page.locator("#content-contact-socials-0-url").fill("https://example.test/komunitas");
+  await selectEditorSection(page, "gallery");
   await page.getByRole("button", { name: "Tambah foto galeri", exact: true }).click();
   const gallery = page.getByRole("group", { name: "Gambar galeri 1", exact: true });
   await gallery.getByLabel("Alt text", { exact: true }).fill("Alt galeri sintetis");
   await gallery.getByLabel("Caption (opsional)").fill("Caption galeri editorial");
+  await selectEditorSection(page, "seo");
   const sharing = page.getByRole("group", { name: "Gambar berbagi", exact: true });
   await sharing.getByRole("combobox").selectOption(mediaId);
   await sharing.getByLabel("Alt text", { exact: true }).fill("Alt berbagi sintetis");
+  await selectEditorSection(page, "layout");
   await page.getByRole("button", { name: "Naikkan activities", exact: true }).click();
   await page.getByRole("checkbox", { name: "Tampilkan about", exact: true }).uncheck();
   await page.getByRole("button", { name: "Simpan Draft", exact: true }).click();

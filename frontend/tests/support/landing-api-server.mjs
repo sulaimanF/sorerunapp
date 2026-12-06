@@ -49,6 +49,7 @@ const server = createServer(async (request, response) => {
     const draft = () => ({ version: state.version, content: state.content, published_version: state.publication?.version ?? null, published_at: state.publication?.published_at ?? null, media: state.media });
     if (url.pathname === '/api/v1/admin/landing-page' || url.pathname === '/api/v1/admin/landing-page/preview') return send(200, draft());
     if (url.pathname === '/api/v1/admin/landing-page/media') return send(200, { items: [], page: 1, last_page: 1 });
+    if (url.pathname === '/api/v1/admin/landing-page/revisions') return send(200, { items: [], page: 1, last_page: 1 });
     if (url.pathname.endsWith('/draft')) {
       if (body.version !== state.version || state.conflict) return fail(409, 'CONTENT_VERSION_CONFLICT');
       state.content = body.content; state.version++; return send(200, { version: state.version });

@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\V1\Auth\ResendVerificationEmailController;
 use App\Http\Controllers\Api\V1\Auth\ResetPasswordController;
 use App\Http\Controllers\Api\V1\Content\AdminLandingPageController;
 use App\Http\Controllers\Api\V1\Content\LandingMediaController;
+use App\Http\Controllers\Api\V1\Content\LandingRevisionController;
 use App\Http\Controllers\Api\V1\Content\PublicLandingPageController;
 use App\Http\Controllers\Api\V1\Members\ShowMemberProfileController;
 use App\Http\Controllers\Api\V1\Members\UpdateMemberProfileController;
@@ -74,6 +75,8 @@ Route::prefix('v1')->group(function (): void {
             $media = LandingMediaController::class;
             Route::get('/', [$pages, 'show'])->middleware('throttle:landing-admin-read');
             Route::get('/preview', [$pages, 'preview'])->middleware('throttle:landing-admin-read');
+            Route::get('/revisions', [LandingRevisionController::class, 'index'])->middleware('throttle:landing-admin-read');
+            Route::delete('/revisions/{revisionId}', [LandingRevisionController::class, 'delete'])->where('revisionId', '[1-9][0-9]{0,14}')->middleware('throttle:landing-admin-delete');
             Route::put('/draft', [$pages, 'save'])->middleware([ValidateLandingJson::class, 'throttle:landing-admin-save']);
             Route::post('/publish', [$pages, 'publish'])->middleware([ValidateLandingJson::class, 'throttle:landing-admin-publish']);
             Route::post('/media', [$media, 'upload'])->middleware('throttle:landing-admin-upload');

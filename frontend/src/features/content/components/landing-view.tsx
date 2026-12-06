@@ -14,10 +14,11 @@ export function LandingView({ content, media, privateMedia = false }: { content:
   function picture(item: LandingImage | null, eager = false) {
     if (!item) return null;
     const file = media.find(file => file.id === item.media_id);
-    if (!file) return <p className="supporting">Gambar belum tersedia.</p>;
-    return <figure className="src-landing-image">
-      {privateMedia ? <PrivateLandingImage key={file.id} id={file.id} alt={item.alt} width={file.width} height={file.height} /> :
+    return <figure className="src-landing-image src-landing-gallery-card">
+      <div className="src-landing-gallery-frame">
+      {!file ? <p className="supporting">Gambar belum tersedia.</p> : privateMedia ? <PrivateLandingImage key={file.id} id={file.id} alt={item.alt} width={file.width} height={file.height} /> :
         <Image src={file.url} width={file.width} height={file.height} alt={item.alt} sizes="(max-width: 639px) calc(100vw - 32px), (max-width: 1023px) 50vw, 600px" loading={eager ? "eager" : "lazy"} unoptimized />}
+      </div>
       {item.caption && <figcaption>{item.caption}</figcaption>}
     </figure>;
   }
@@ -54,7 +55,7 @@ export function LandingView({ content, media, privateMedia = false }: { content:
             {content[key].description && <p className="src-landing-prose">{content[key].description}</p>}
             <div className="src-landing-grid">{content[key].items.map((item, index) => <article className="card stack-small" key={index}><h3 className="text-heading-3">{item.title}</h3><p>{item.description}</p></article>)}</div>
           </>}
-          {key === "gallery" && <div className="src-landing-grid">{content.gallery.items.map((item, index) => <div key={index}>{picture(item)}</div>)}</div>}
+          {key === "gallery" && <div className="src-landing-grid src-landing-gallery-grid">{content.gallery.items.map((item, index) => <div key={index}>{picture(item)}</div>)}</div>}
           {key === "faq" && <div className="src-landing-faq">{content.faq.items.map((item, index) => <details key={index}><summary>{item.question}</summary><p>{item.answer}</p></details>)}</div>}
           {key === "contact" && <div className="stack-medium">
             {content.contact.description && <p className="src-landing-prose">{content.contact.description}</p>}

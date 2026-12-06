@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { selectEditorSection } from "../support/landing-editor";
 
 async function bridge(run: string, operation: string): Promise<string> {
   return new Promise((done, reject) => {
@@ -30,9 +31,11 @@ test("real browser → Laravel → MySQL test → private storage → draft → 
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
     await page.locator("#content-hero-title").fill("Publikasi integrasi sintetis");
     await page.locator("#content-hero-description").fill("Konten test terisolasi, bukan publikasi resmi.");
+    await selectEditorSection(page, "seo");
     await page.locator("#content-seo-title").fill("SEO integrasi sintetis");
     await page.locator("#content-seo-description").fill("Metadata pengujian integrasi.");
     const uploaded = page.waitForResponse(response => response.url().endsWith("/admin/landing-page/media") && response.request().method() === "POST");
+    await selectEditorSection(page, "media");
     await page.getByLabel("Unggah gambar", { exact: true }).setInputFiles({ name: "synthetic.png", mimeType: "image/png", buffer: Buffer.from(fixture.image, "base64") });
     await expect(page.getByText(/Gambar tersimpan privat/)).toBeVisible();
     const uploadedId = z.object({ data: z.object({ id: z.string().uuid() }) }).parse(await (await uploaded).json()).data.id;
@@ -40,6 +43,7 @@ test("real browser → Laravel → MySQL test → private storage → draft → 
     expect((await request.get(`http://localhost:8110/api/v1/admin/landing-page/media/${uploadedId}`)).status()).toBe(401);
     expect((await request.get('/_next/image', { params: { url: `http://localhost:8110/api/v1/admin/landing-page/media/${uploadedId}`, w: 640, q: 75 } })).status()).toBe(400);
     const hero = page.getByRole("group", { name: "Gambar hero", exact: true });
+    await selectEditorSection(page, "hero");
     await hero.getByRole("combobox").selectOption({ index: 1 });
     await hero.getByLabel("Alt text", { exact: true }).fill("Bidang emas sintetis");
     await hero.getByLabel("Caption (opsional)").fill("Gambar sintetis untuk pengujian.");

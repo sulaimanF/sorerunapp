@@ -555,12 +555,20 @@ Publish menyembunyikan section tanpa judul/isi yang cukup, meskipun visible true
 | GET /admin/landing-page/preview | 200 bentuk draft, content disaring seperti publikasi; 422 jika belum lengkap untuk ditampilkan sebagai calon publikasi; tetap privat/no-store |
 | POST /admin/landing-page/publish | `{version: integer}`; 200 `{version,published_at}`; snapshot/pivot/pointer/audit content.published atomik |
 | GET /admin/landing-page/media?page=1 | 200 `{items:[descriptor + state ready/deleting],page,last_page}`; 30 item/halaman, terbaru dahulu; page 1–100000 |
+| GET /admin/landing-page/revisions?page=1 | 200 `{items:[{id,version,published_at,active}],page,last_page}`; 20 item/halaman terbaru dahulu; page 1–100000; tanpa isi snapshot, editor, atau path media |
+| DELETE /admin/landing-page/revisions/{id} | CSRF, tanpa body diperlukan; 204 setelah revisi lama dan referensi medianya dihapus; audit `content.revision_deleted`; publikasi aktif ditolak 409 `ACTIVE_PUBLICATION_PROTECTED` |
 | POST /admin/landing-page/media | multipart `image`; 201 descriptor media privat, audit content.media_uploaded |
 | GET /admin/landing-page/media/{UUID} | Byte gambar ready, membutuhkan sesi admin; tamu menerima envelope JSON 401 juga untuk Accept image/*, text/html atau */*, tanpa redirect login backend |
 | DELETE /admin/landing-page/media/{UUID} | CSRF, tanpa body diperlukan; 204 setelah file/row terhapus; audit permintaan penghapusan tanpa path |
 | GET /public/landing-page/media/{UUID} | Byte gambar ready yang dipakai publikasi aktif; selain itu 404 |
 
-Konflik save/publish terhadap draft_version terkini menghasilkan 409 CONTENT_VERSION_CONFLICT tanpa write parsial. Publish ulang versi yang masih sama idempotent; UNIQUE(page,version) menjaga revisi ganda. Editor perlu memuat ulang setelah hasil tak pasti, bukan menebak versi. Revisi terbit tidak mempunyai endpoint edit/delete.
+Konflik save/publish terhadap draft_version terkini menghasilkan 409 CONTENT_VERSION_CONFLICT tanpa write parsial. Publish ulang versi yang masih sama idempotent; UNIQUE(page,version) menjaga revisi ganda. Editor perlu memuat ulang setelah hasil tak pasti, bukan menebak versi. Isi revisi terbit tidak dapat diedit. Revisi lama dapat dihapus manual setelah konfirmasi, sedangkan publikasi aktif selalu dilindungi. DELETE mengunci actor → singleton page → revision, memeriksa ulang izin/sesi dan pointer aktif, lalu menghapus pivot/revisi serta mencatat audit dalam satu transaksi. Draft, pointer publikasi aktif dan file tidak diubah. Referensi draft/revisi lain tetap menolak penghapusan media. Revisi yang sudah tidak ada (termasuk penghapusan ulang) menghasilkan 404; ID nonnumerik tidak cocok route. Endpoint riwayat mengikuti sesi admin/Super Admin enabled/verified/current, no-store/noindex, envelope `meta.request_id`, serta limit existing landing-admin-read (GET) dan landing-admin-delete (DELETE); 401/403/419/422/429 mengikuti envelope umum dan 429 menyertakan Retry-After. Hasil jaringan tidak pasti harus diperiksa melalui GET, tanpa retry DELETE otomatis.
+
+Contoh respons riwayat (data sintetis, bukan credential):
+
+```json
+{"data":{"items":[{"id":4,"version":12,"published_at":"2026-12-06T10:00:00Z","active":true},{"id":1,"version":5,"published_at":"2026-11-22T08:27:06Z","active":false}],"page":1,"last_page":1},"meta":{"request_id":"b3618469-5e0b-4f70-a61b-78680e559b1c"}}
+```
 
 Upload menerima JPEG/PNG/WebP maksimal 5 MB, sisi 16–6000 px dan ≤16 megapixel. Isi/MIME/ekstensi diperiksa, SVG ditolak; GD WebP memproses ulang maksimal sisi 2400 px, kualitas 85, metadata dibuang. Memori decoder juga dibatasi. File hasil baru tidak menimpa file lain. Tidak ada URL storage internal atau EXIF di respons. Media referenced oleh draft atau revisi yang dipertahankan ditolak penghapusannya. Tombstone deleting memungkinkan retry kegagalan file; tidak dapat direferensikan draft baru. Orphan/commit tak pasti mengikuti prosedur tahap 10 tanpa cleanup massal.
 

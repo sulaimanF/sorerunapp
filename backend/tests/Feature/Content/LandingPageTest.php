@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Content;
 
 use App\Actions\Content\DeleteLandingMedia;
+use App\Actions\Content\DeleteLandingRevision;
 use App\Actions\Content\PublishLandingPage;
 use App\Actions\Content\SaveLandingDraft;
 use App\Exceptions\ApiProblem;
@@ -543,6 +544,158 @@ final class LandingPageTest extends TestCase
         self::assertSame('images/'.$media->public_id.'.webp', $media->path);
         $this->get('/api/v1/public/landing-page/media/'.$media->public_id)->assertNotFound();
         $this->get('/api/v1/public/landing-page/media/..%2F..%2F.env')->assertNotFound();
+    }
+
+    public function test_revision_history_is_private_paginated_whitelisted_and_protects_active_publication(): void
+    {
+        $user = $this->contentAdmin();
+        app(SaveLandingDraft::class)->handle($user->id, 1, 0, $this->publishableContent(), (string) Str::uuid());
+        $revision = app(PublishLandingPage::class)->handle($user->id, 1, 1, (string) Str::uuid());
+        $base = '/api/v1/admin/landing-page/revisions';
+        $this->requestJson('GET', $base)->assertUnauthorized();
+        $this->csrf();
+        $this->login($user)->assertOk();
+        $response = $this->requestJson('GET', $base)->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow')->assertJsonPath('data.items.0.active', true);
+        self::assertSame(['id', 'version', 'published_at', 'active'], array_keys($response->json('data.items.0')));
+        self::assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->requestJson('GET', $base.'?page=0')->assertUnprocessable();
+        $this->requestJson('DELETE', $base.'/'.$revision->id, [], false)->assertStatus(419);
+        $this->requestJson('DELETE', $base.'/'.$revision->id)->assertConflict()->assertJsonPath('error.code', 'ACTIVE_PUBLICATION_PROTECTED');
+        self::assertSame($revision->id, LandingPage::findOrFail(1)->published_revision_id);
+        self::assertSame(0, AuditLog::where('action', 'content.revision_deleted')->count());
+    }
+
+    public function test_super_admin_can_read_paginated_history_and_delete_an_old_revision(): void
+    {
+        $user = $this->contentAdmin();
+        $user->roles()->sync([Role::where('code', 'super_admin')->value('id') => ['assigned_by' => null, 'assigned_at' => now('UTC')]]);
+        $first = null;
+        for ($version = 0; $version < 21; $version++) {
+            app(SaveLandingDraft::class)->handle($user->id, 1, $version, $this->publishableContent(), (string) Str::uuid());
+            $revision = app(PublishLandingPage::class)->handle($user->id, 1, $version + 1, (string) Str::uuid());
+            $first ??= $revision;
+        }
+        $this->csrf();
+        $this->login($user)->assertOk();
+        $this->requestJson('GET', '/api/v1/admin/landing-page/revisions')->assertOk()->assertJsonCount(20, 'data.items')->assertJsonPath('data.last_page', 2)->assertJsonPath('data.items.0.version', 21);
+        $this->requestJson('GET', '/api/v1/admin/landing-page/revisions?page=2')->assertOk()->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.id', $first->id);
+        $this->requestJson('DELETE', '/api/v1/admin/landing-page/revisions/'.$first->id)->assertNoContent();
+        self::assertSame(20, LandingPageRevision::count());
+    }
+
+    public function test_deleting_old_revision_releases_only_its_references_without_deleting_files_or_draft(): void
+    {
+        $user = $this->contentAdmin();
+        $media = $this->fakeMedia($user->id);
+        $content = $this->publishableContent();
+        $content['hero']['image'] = ['media_id' => $media->public_id, 'alt' => 'Foto sintetis', 'caption' => ''];
+        app(SaveLandingDraft::class)->handle($user->id, 1, 0, $content, (string) Str::uuid());
+        $old = app(PublishLandingPage::class)->handle($user->id, 1, 1, (string) Str::uuid());
+        $content['hero']['image'] = null;
+        app(SaveLandingDraft::class)->handle($user->id, 1, 1, $content, (string) Str::uuid());
+        $active = app(PublishLandingPage::class)->handle($user->id, 1, 2, (string) Str::uuid());
+        $before = LandingPage::findOrFail(1)->getAttributes();
+        $this->csrf();
+        $this->login($user)->assertOk();
+        $this->requestJson('DELETE', '/api/v1/admin/landing-page/revisions/'.$old->id)->assertNoContent();
+        self::assertNull($old->fresh());
+        self::assertSame($before, LandingPage::findOrFail(1)->getAttributes());
+        self::assertNotNull($active->fresh());
+        self::assertSame(0, DB::table('landing_page_revision_media')->where('revision_id', $old->id)->count());
+        self::assertTrue(Storage::disk('landing')->exists($media->path));
+        self::assertSame(1, AuditLog::where('action', 'content.revision_deleted')->count());
+        $this->requestJson('DELETE', '/api/v1/admin/landing-page/revisions/'.$old->id)->assertNotFound();
+        self::assertSame(1, AuditLog::where('action', 'content.revision_deleted')->count());
+        app(DeleteLandingMedia::class)->handle($user->id, 1, $media->public_id, (string) Str::uuid());
+        self::assertFalse(Storage::disk('landing')->exists($media->path));
+        $this->getJson('/api/v1/public/landing-page')->assertOk()->assertJsonPath('data.publication.version', 2);
+    }
+
+    public function test_deleting_revision_keeps_media_protected_by_other_revision_or_saved_draft(): void
+    {
+        $user = $this->contentAdmin();
+        $media = $this->fakeMedia($user->id);
+        $content = $this->publishableContent();
+        $content['hero']['image'] = ['media_id' => $media->public_id, 'alt' => 'Foto sintetis', 'caption' => ''];
+        app(SaveLandingDraft::class)->handle($user->id, 1, 0, $content, (string) Str::uuid());
+        $old = app(PublishLandingPage::class)->handle($user->id, 1, 1, (string) Str::uuid());
+        app(SaveLandingDraft::class)->handle($user->id, 1, 1, $content, (string) Str::uuid());
+        app(PublishLandingPage::class)->handle($user->id, 1, 2, (string) Str::uuid());
+        app(DeleteLandingRevision::class)->handle($user->id, 1, $old->id, (string) Str::uuid());
+        try {
+            app(DeleteLandingMedia::class)->handle($user->id, 1, $media->public_id, (string) Str::uuid());
+            self::fail('Expected reference protection.');
+        } catch (ApiProblem $error) {
+            self::assertSame('MEDIA_IN_USE', $error->errorCode);
+        }
+        self::assertTrue(Storage::disk('landing')->exists($media->path));
+        self::assertSame(1, DB::table('landing_page_revision_media')->where('media_id', $media->id)->count());
+    }
+
+    public function test_revision_deletion_rolls_back_if_audit_fails(): void
+    {
+        $user = $this->contentAdmin();
+        $media = $this->fakeMedia($user->id);
+        $content = $this->publishableContent();
+        $content['hero']['image'] = ['media_id' => $media->public_id, 'alt' => 'Foto sintetis', 'caption' => ''];
+        app(SaveLandingDraft::class)->handle($user->id, 1, 0, $content, (string) Str::uuid());
+        $old = app(PublishLandingPage::class)->handle($user->id, 1, 1, (string) Str::uuid());
+        app(SaveLandingDraft::class)->handle($user->id, 1, 1, $content, (string) Str::uuid());
+        app(PublishLandingPage::class)->handle($user->id, 1, 2, (string) Str::uuid());
+        AuditLog::created(function (AuditLog $audit): void {
+            if ($audit->action === 'content.revision_deleted') {
+                throw new RuntimeException('Synthetic audit failure.');
+            }
+        });
+        try {
+            try {
+                app(DeleteLandingRevision::class)->handle($user->id, 1, $old->id, (string) Str::uuid());
+                self::fail('Expected rollback.');
+            } catch (RuntimeException $error) {
+                self::assertSame('Synthetic audit failure.', $error->getMessage());
+            }
+        } finally {
+            AuditLog::flushEventListeners();
+        }
+        self::assertNotNull($old->fresh());
+        self::assertSame(1, DB::table('landing_page_revision_media')->where('revision_id', $old->id)->count());
+        self::assertSame(0, AuditLog::where('action', 'content.revision_deleted')->count());
+    }
+
+    public function test_revision_routes_and_action_reject_non_admin_and_invalid_sessions(): void
+    {
+        $owner = $this->contentAdmin();
+        app(SaveLandingDraft::class)->handle($owner->id, 1, 0, $this->publishableContent(), (string) Str::uuid());
+        $revision = app(PublishLandingPage::class)->handle($owner->id, 1, 1, (string) Str::uuid());
+        foreach (['member', 'staff'] as $role) {
+            $user = $this->contentAdmin();
+            $user->roles()->sync([Role::where('code', $role)->value('id') => ['assigned_by' => null, 'assigned_at' => now('UTC')]]);
+            $this->csrf();
+            $this->login($user)->assertOk();
+            $this->requestJson('GET', '/api/v1/admin/landing-page/revisions')->assertForbidden();
+            $this->requestJson('DELETE', '/api/v1/admin/landing-page/revisions/'.$revision->id)->assertForbidden();
+        }
+        foreach (['blocked', 'unverified', 'stale', 'revoked'] as $case) {
+            $user = $this->contentAdmin();
+            if ($case === 'blocked') {
+                $user->forceFill(['status' => 'blocked'])->save();
+            }
+            if ($case === 'unverified') {
+                $user->forceFill(['email_verified_at' => null])->save();
+            }
+            if ($case === 'stale') {
+                $user->forceFill(['auth_version' => 2])->save();
+            }
+            if ($case === 'revoked') {
+                $user->roles()->detach();
+            }
+            try {
+                app(DeleteLandingRevision::class)->handle($user->id, 1, $revision->id, (string) Str::uuid());
+                self::fail('Expected permission rejection.');
+            } catch (ApiProblem|AuthorizationException) {
+            }
+        }
+        self::assertNotNull($revision->fresh());
     }
 
     private function fakeMedia(int $actor): LandingPageMedia
