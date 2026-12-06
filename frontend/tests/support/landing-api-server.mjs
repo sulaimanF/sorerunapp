@@ -30,6 +30,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/__fixture/state' && request.method === 'POST') { Object.assign(state, body); return send(200, {}); }
     if (url.pathname === '/sanctum/csrf-cookie') { response.setHeader('Set-Cookie', 'XSRF-TOKEN=fixture-csrf; Path=/; SameSite=Lax'); response.writeHead(204); response.end(); return; }
     if (url.pathname === '/api/v1/public/landing-page') {
+      while (state.holdPublic) await new Promise(resolve => setTimeout(resolve, 25));
       if (request.headers.cookie) state.publicCookie = true;
       if (state.failPublic) return fail(503, 'SERVICE_UNAVAILABLE');
       if (state.rotatePublic && state.publication) {
@@ -48,6 +49,7 @@ const server = createServer(async (request, response) => {
     const draft = () => ({ version: state.version, content: state.content, published_version: state.publication?.version ?? null, published_at: state.publication?.published_at ?? null, media: state.media });
     if (url.pathname === '/api/v1/admin/landing-page' || url.pathname === '/api/v1/admin/landing-page/preview') return send(200, draft());
     if (url.pathname === '/api/v1/admin/landing-page/media') return send(200, { items: [], page: 1, last_page: 1 });
+    if (url.pathname === '/api/v1/admin/landing-page/revisions') return send(200, { items: [], page: 1, last_page: 1 });
     if (url.pathname.endsWith('/draft')) {
       if (body.version !== state.version || state.conflict) return fail(409, 'CONTENT_VERSION_CONFLICT');
       state.content = body.content; state.version++; return send(200, { version: state.version });

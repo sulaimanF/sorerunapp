@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Content;
 
+use App\Actions\Content\PublishLandingPage;
 use App\Actions\Content\SaveLandingDraft;
 use App\Models\LandingPage;
 use App\Models\LandingPageMedia;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\Process;
+use Tests\Support\ApprovedTestDatabase;
 use Tests\Support\LandingFixtures;
 use Tests\TestCase;
 
@@ -157,6 +159,59 @@ final class LandingConcurrencyTest extends TestCase
         self::assertSame(1, DB::table('landing_page_revision_media')->where('media_id', $media->id)->count());
     }
 
+    public function test_parallel_revision_deletion_has_one_deletion_and_audit(): void
+    {
+        app(SaveLandingDraft::class)->handle($this->actors[0], 1, 0, $this->publishableContent(), (string) Str::uuid());
+        $old = app(PublishLandingPage::class)->handle($this->actors[0], 1, 1, (string) Str::uuid());
+        app(SaveLandingDraft::class)->handle($this->actors[0], 1, 1, $this->publishableContent(), (string) Str::uuid());
+        $active = app(PublishLandingPage::class)->handle($this->actors[0], 1, 2, (string) Str::uuid());
+        $results = $this->race([
+            ['operation' => 'delete_revision', 'actor' => $this->actors[0], 'revision' => $old->id],
+            ['operation' => 'delete_revision', 'actor' => $this->actors[1], 'revision' => $old->id],
+        ]);
+        $codes = array_column($results, 'code');
+        sort($codes);
+        self::assertSame(['NOT_FOUND', 'revision_deleted'], $codes);
+        self::assertSame($active->id, LandingPage::findOrFail(1)->published_revision_id);
+        self::assertSame(1, DB::table('audit_logs')->where('action', 'content.revision_deleted')->whereIn('actor_user_id', $this->actors)->count());
+    }
+
+    public function test_revision_deletion_racing_publish_never_deletes_active_snapshot(): void
+    {
+        app(SaveLandingDraft::class)->handle($this->actors[0], 1, 0, $this->publishableContent(), (string) Str::uuid());
+        $old = app(PublishLandingPage::class)->handle($this->actors[0], 1, 1, (string) Str::uuid());
+        app(SaveLandingDraft::class)->handle($this->actors[0], 1, 1, $this->publishableContent(), (string) Str::uuid());
+        $results = $this->race([
+            ['operation' => 'delete_revision', 'actor' => $this->actors[1], 'revision' => $old->id],
+            ['operation' => 'publish', 'actor' => $this->actors[0], 'version' => 2],
+        ]);
+        self::assertContains($results[0]['code'], ['ACTIVE_PUBLICATION_PROTECTED', 'revision_deleted']);
+        self::assertSame('published', $results[1]['code']);
+        self::assertSame($results[1]['revision'], LandingPage::findOrFail(1)->published_revision_id);
+        self::assertSame(2, LandingPageRevision::findOrFail($results[1]['revision'])->draft_version);
+    }
+
+    public function test_revision_deletion_racing_media_deletion_never_loses_a_protected_file(): void
+    {
+        $media = app(StoreLandingImage::class)->handle($this->actors[0], 1, UploadedFile::fake()->image('retention.png', 64, 64), (string) Str::uuid());
+        $content = $this->publishableContent();
+        $content['hero']['image'] = ['media_id' => $media->public_id, 'alt' => 'Foto sintetis', 'caption' => ''];
+        app(SaveLandingDraft::class)->handle($this->actors[0], 1, 0, $content, (string) Str::uuid());
+        $old = app(PublishLandingPage::class)->handle($this->actors[0], 1, 1, (string) Str::uuid());
+        $content['hero']['image'] = null;
+        app(SaveLandingDraft::class)->handle($this->actors[0], 1, 1, $content, (string) Str::uuid());
+        $active = app(PublishLandingPage::class)->handle($this->actors[0], 1, 2, (string) Str::uuid());
+        $results = $this->race([
+            ['operation' => 'delete_revision', 'actor' => $this->actors[1], 'revision' => $old->id],
+            ['operation' => 'delete', 'actor' => $this->actors[0], 'media' => $media->public_id],
+        ]);
+        self::assertSame('revision_deleted', $results[0]['code']);
+        self::assertContains($results[1]['code'], ['deleted', 'MEDIA_IN_USE']);
+        self::assertSame($active->id, LandingPage::findOrFail(1)->published_revision_id);
+        self::assertSame(0, DB::table('landing_page_revision_media')->where('media_id', $media->id)->count());
+        self::assertSame($results[1]['code'] === 'MEDIA_IN_USE', Storage::disk('landing')->exists($media->path));
+    }
+
     private function race(array $tasks): array
     {
         $run = bin2hex(random_bytes(16));
@@ -168,7 +223,7 @@ final class LandingConcurrencyTest extends TestCase
         try {
             foreach ($tasks as $i => $task) {
                 $process = new Process([PHP_BINARY, base_path('tests/Support/landing-race-worker.php')], base_path(), [
-                    'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => 'sorerunapp_test', 'DB_URL' => '', 'APP_DEBUG' => 'false',
+                    'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => ApprovedTestDatabase::name(), 'DB_URL' => '', 'APP_DEBUG' => 'false',
                     'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'QUEUE_CONNECTION' => 'sync', 'MAIL_MAILER' => 'array', 'OUTBOX_DISPATCH_ON_COMMIT' => 'false',
                 ]);
                 $process->setInput(json_encode(['run' => $run, 'worker' => $i + 1, 'task' => $task], JSON_THROW_ON_ERROR));

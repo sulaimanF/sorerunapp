@@ -20,7 +20,7 @@ class LandingPageRevision extends Model
 
     protected static function booted(): void
     {
-        // No API mutates a published snapshot. Guard accidental model writes as well.
+        // Snapshots cannot be edited; explicit retention deletion uses its own locked action.
         static::updating(fn () => throw new LogicException('Published content is immutable.'));
         static::deleting(fn () => throw new LogicException('Published content is retained.'));
     }

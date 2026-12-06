@@ -34,6 +34,16 @@ export async function deleteLandingMedia(id: string) {
   await initializeCsrf();
   await api.delete(`/api/v1/admin/landing-page/media/${encodeURIComponent(id)}`);
 }
+export const landingRevisionSchema = z.object({ id: z.number().int().positive(), version: z.number().int().nonnegative(), published_at: z.string().datetime({ offset: true }), active: z.boolean() });
+export type LandingRevision = z.infer<typeof landingRevisionSchema>;
+export async function getLandingRevisions(page = 1, signal?: AbortSignal) {
+  const response = await api.get("/api/v1/admin/landing-page/revisions", { params: { page }, signal });
+  return parseResponse(z.object({ items: z.array(landingRevisionSchema), page: z.number().int().positive(), last_page: z.number().int().positive() }), response.data?.data);
+}
+export async function deleteLandingRevision(id: number) {
+  await initializeCsrf();
+  await api.delete(`/api/v1/admin/landing-page/revisions/${id}`);
+}
 export async function getLandingMedia(page = 1, signal?: AbortSignal) {
   const response = await api.get("/api/v1/admin/landing-page/media", { params: { page }, signal });
   return parseResponse(z.object({ items: z.array(landingMediaSchema.extend({ state: z.enum(["ready", "deleting"]) })), page: z.number().int(), last_page: z.number().int() }), response.data?.data);
